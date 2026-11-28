@@ -1,0 +1,5 @@
+-- One database per microservice (database-per-service pattern).
+CREATE DATABASE auth_db;
+CREATE DATABASE shipment_db;
+CREATE DATABASE tracking_db;
+CREATE DATABASE notification_db;

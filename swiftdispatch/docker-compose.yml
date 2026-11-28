@@ -1,0 +1,122 @@
+# SwiftDispatch full stack. Start with:  docker compose up --build
+# UI: http://localhost:3000   Gateway: http://localhost:8080   Eureka: http://localhost:8761
+
+x-java-service: &java-service
+  restart: unless-stopped
+  environment: &java-env
+    EUREKA_URL: http://eureka-server:8761/eureka
+    JWT_SECRET: ${JWT_SECRET:-swiftdispatch-dev-secret-key-change-me-in-production-0123456789}
+    DB_USER: swift
+    DB_PASSWORD: ${DB_PASSWORD:-swiftpass}
+  depends_on:
+    eureka-server:
+      condition: service_healthy
+    postgres:
+      condition: service_healthy
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fs http://localhost:$${PORT:-8080}/actuator/health || exit 1"]
+    interval: 10s
+    timeout: 3s
+    retries: 18
+    start_period: 30s
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: swift
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-swiftpass}
+      POSTGRES_DB: swift
+    volumes:
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U swift"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  eureka-server:
+    build: { context: ., args: { MODULE: eureka-server } }
+    image: swiftdispatch/eureka-server:1.0.0
+    restart: unless-stopped
+    environment:
+      EUREKA_HOSTNAME: eureka-server
+    ports: ["8761:8761"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8761/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 18
+      start_period: 20s
+
+  auth-service:
+    <<: *java-service
+    build: { context: ., args: { MODULE: auth-service } }
+    image: swiftdispatch/auth-service:1.0.0
+    environment:
+      <<: *java-env
+      PORT: 8081
+      DB_URL: jdbc:postgresql://postgres:5432/auth_db
+
+  shipment-service:
+    <<: *java-service
+    build: { context: ., args: { MODULE: shipment-service } }
+    image: swiftdispatch/shipment-service:1.0.0
+    deploy: { replicas: 2 }
+    environment:
+      <<: *java-env
+      PORT: 8082
+      DB_URL: jdbc:postgresql://postgres:5432/shipment_db
+
+  tracking-service:
+    <<: *java-service
+    build: { context: ., args: { MODULE: tracking-service } }
+    image: swiftdispatch/tracking-service:1.0.0
+    deploy: { replicas: 2 }
+    environment:
+      <<: *java-env
+      PORT: 8083
+      DB_URL: jdbc:postgresql://postgres:5432/tracking_db
+      SIMULATOR_STEP_SECONDS: ${SIMULATOR_STEP_SECONDS:-15}
+
+  notification-service:
+    <<: *java-service
+    build: { context: ., args: { MODULE: notification-service } }
+    image: swiftdispatch/notification-service:1.0.0
+    deploy: { replicas: 2 }
+    environment:
+      <<: *java-env
+      PORT: 8084
+      DB_URL: jdbc:postgresql://postgres:5432/notification_db
+
+  api-gateway:
+    build: { context: ., args: { MODULE: api-gateway } }
+    image: swiftdispatch/api-gateway:1.0.0
+    restart: unless-stopped
+    environment:
+      EUREKA_URL: http://eureka-server:8761/eureka
+      JWT_SECRET: ${JWT_SECRET:-swiftdispatch-dev-secret-key-change-me-in-production-0123456789}
+    ports: ["8080:8080"]
+    depends_on:
+      eureka-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8080/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 18
+      start_period: 20s
+
+  frontend:
+    build: ./frontend
+    image: swiftdispatch/frontend:1.0.0
+    restart: unless-stopped
+    ports: ["3000:80"]
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+
+volumes:
+  pgdata:
